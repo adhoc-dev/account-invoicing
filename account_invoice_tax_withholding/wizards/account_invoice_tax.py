@@ -9,11 +9,21 @@ class AccountInvoiceTax(models.TransientModel):
         # Withholding taxes have no tax line on the bill, so the base wizard does not list them.
         res = super().default_get(fields)
         move = self.env["account.move"].browse(res.get("move_id"))
-        if move:
-            res["tax_line_ids"] = res.get("tax_line_ids", []) + [
-                Command.create({"tax_id": tax.id, "amount": amount, "new_tax": False, "amount_from_withholding": True})
-                for tax, amount in move._get_withholding_amount_by_tax().items()
-            ]
+        product_lines = move.invoice_line_ids.filtered(lambda l: l.display_type == "product")
+        withholding_taxes = product_lines.tax_ids.filtered("is_withholding_tax")
+        # A tax marked as withholding after the bill was created still has its tax line.
+        res["tax_line_ids"] = [vals for vals in res["tax_line_ids"] if vals[2]["tax_id"] not in withholding_taxes.ids]
+        for tax in withholding_taxes:
+            res["tax_line_ids"].append(
+                Command.create(
+                    {
+                        "tax_id": tax.id,
+                        "amount": move._get_withholding_amount(tax),
+                        "new_tax": False,
+                        "amount_from_withholding": True,
+                    }
+                )
+            )
         return res
 
     def action_update_tax(self):
@@ -30,10 +40,12 @@ class AccountInvoiceTax(models.TransientModel):
         commands = [Command.unlink(tax.id) for tax in current_taxes - wizard_taxes]
         commands += [Command.link(tax.id) for tax in wizard_taxes - current_taxes]
         if commands:
+            product_lines.write({"tax_ids": commands})
+        if move.line_ids.tax_line_id.filtered("is_withholding_tax"):
+            # Drop the old tax line, or the base wizard would take the tax as removed.
             container = {"records": move, "self": move}
-            with move.with_context(check_move_validity=False)._check_balanced(container):
-                with move._sync_dynamic_lines(container):
-                    product_lines.write({"tax_ids": commands})
+            with move._check_balanced(container), move._sync_dynamic_lines(container):
+                move._recompute_tax_lines_from_base_lines()
         withholding_lines.unlink()
         return super().action_update_tax()
 
@@ -47,11 +59,12 @@ class AccountInvoiceTaxLine(models.TransientModel):
 
     @api.onchange("tax_id")
     def _onchange_tax_id_withholding(self):
-        # The computed amount of a withholding is cleared if another tax is chosen.
+        # If another tax replaces a withholding, the line starts again as a new one.
         move = self.invoice_tax_id.move_id
         if self.tax_id.is_withholding_tax and move:
-            self.amount = move._get_withholding_amount_of_new_tax(self.tax_id)
+            self.amount = move._get_withholding_amount(self.tax_id)
             self.amount_from_withholding = True
         elif self.amount_from_withholding:
             self.amount = 0.0
             self.amount_from_withholding = False
+            self.new_tax = True

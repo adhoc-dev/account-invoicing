@@ -21,8 +21,8 @@ Key Features
 
 * **Withholding taxes listed in the wizard**: withholding taxes have no tax line on the bill, so the base wizard does not list them. This module adds one line per withholding tax set on the product lines, also when the wizard is opened again.
 * **Computed amount**: the amount of each withholding tax is the one Odoo computes for it on the bill, the same computation as the "Withhold Due" total, split by tax. Amounts on vendor refunds are shown with the sign of a vendor bill.
-* **Read-only amount**: the amount of a withholding tax cannot be edited in the wizard. On a line just added, it shows the amount computed as if the tax were linked to every product line.
-* **Add and remove withholding taxes**: a withholding tax added in the wizard is linked to every product line, and a withholding tax removed from the wizard is unlinked from every product line.
+* **Read-only amount**: the amount of a withholding tax cannot be edited in the wizard. On a line just added, it shows the amount computed on the product lines that will have the tax: the ones that already have it or, if there are none, all of them. Other taxes added or removed in the wizard are not counted until it is updated.
+* **Add and remove withholding taxes**: a withholding tax added in the wizard is linked to every product line, unless some line already has it, and a withholding tax removed from the wizard is unlinked from every product line.
 * **No manual amount**: no manual amount is stored or applied for withholding taxes. Other taxes keep the behavior of ``account_invoice_tax``.
 * **Taxes set directly on the lines**: only withholding taxes set directly on the product lines are listed, not the ones inside a group of taxes.
 

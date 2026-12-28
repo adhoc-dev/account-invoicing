@@ -159,3 +159,59 @@ class TestAccountInvoiceTaxWithholding(AccountTestInvoicingCommon):
             self.assertEqual(line.amount, 20.0)
             line.tax_id = self.fixed_tax
             self.assertEqual(line.amount, 0.0)
+        # As any new fixed tax left with amount 0, it is discarded.
+        wizard_form.save().action_update_tax()
+        self.assertEqual(bill.invoice_line_ids.tax_ids, self.purchase_tax)
+        self.assertFalse(bill.tax_override_data)
+
+    def test_withholding_added_again_is_computed_on_its_lines(self):
+        """Taxes already on some product line are not linked to the others, so the amount must not count them."""
+        bill = self._create_invoice(
+            move_type="in_invoice",
+            invoice_line_ids=[
+                self._prepare_invoice_line(price_unit=1000.0, tax_ids=self.purchase_tax + self.withholding_tax),
+                self._prepare_invoice_line(price_unit=500.0, tax_ids=self.purchase_tax),
+            ],
+        )
+        wizard_form = Form(
+            self.env["account.invoice.tax"].with_context(active_model="account.move", active_ids=bill.ids)
+        )
+        index = [line.tax_id for line in wizard_form.save().tax_line_ids].index(self.withholding_tax)
+        wizard_form.tax_line_ids.remove(index)
+        with wizard_form.tax_line_ids.new() as line:
+            line.tax_id = self.withholding_tax
+            self.assertEqual(line.amount, 20.0)
+        wizard_form.save().action_update_tax()
+        self.assertEqual(bill.withholding_total_amount_currency, 20.0)
+
+    def test_each_withholding_shows_its_own_amount(self):
+        """Two withholdings, a quantity and a tax that affects the base: each line has its own amount."""
+        self.purchase_tax.include_base_amount = True
+        other_withholding = self.withholding_tax.copy({"name": "Withholding 10", "amount": -10.0})
+        bill = self._create_invoice_one_line(
+            move_type="in_invoice",
+            price_unit=1000.0,
+            quantity=2.0,
+            tax_ids=self.purchase_tax + self.withholding_tax + other_withholding,
+        )
+        wizard = self._open_wizard(bill)
+        self.assertEqual(self._wizard_line(wizard, self.withholding_tax).amount, 48.4)
+        self.assertEqual(self._wizard_line(wizard, other_withholding).amount, 242.0)
+        self.assertEqual(bill.withholding_total_amount_currency, 290.4)
+
+    def test_tax_marked_as_withholding_after_the_bill(self):
+        """The old tax line is dropped and the withholding is kept, next to a VAT amount set by hand."""
+        self.withholding_tax.is_withholding_tax = False
+        bill = self._build_bill(self.purchase_tax + self.withholding_tax)
+        wizard = self._open_wizard(bill)
+        self._wizard_line(wizard, self.purchase_tax).amount = 210.97
+        wizard.action_update_tax()
+        self.assertEqual(bill.amount_total, 1190.97)
+        self.withholding_tax.is_withholding_tax = True
+        wizard = self._open_wizard(bill)
+        self.assertEqual(self._wizard_line(wizard, self.withholding_tax).mapped("amount"), [20.0])
+        wizard.action_update_tax()
+        self.assertEqual(bill.invoice_line_ids.tax_ids, self.purchase_tax + self.withholding_tax)
+        self.assertEqual(bill.line_ids.tax_line_id, self.purchase_tax)
+        self.assertEqual(bill.amount_total, 1210.97)
+        self.assertEqual(bill.withholding_total_amount_currency, 20.0)
